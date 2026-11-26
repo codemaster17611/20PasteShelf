@@ -1,0 +1,68 @@
+name: Release macOS Universal DMG
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run unit tests
+        run: |
+          swiftc Sources/History.swift Tests/main.swift -o /tmp/pasteshelf-history-tests
+          /tmp/pasteshelf-history-tests
+
+      - name: Build Universal App & DMG
+        run: |
+          for attempt in 1 2 3; do
+            if bash build.sh --release; then
+              break
+            fi
+            echo "Build/DMG attempt $attempt failed, retrying..."
+            sleep 3
+          done
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
+          cp "release/拾贴-v${VERSION}-macOS-Universal.dmg" "release/PasteShelf-v${VERSION}-macOS-Universal.dmg"
+          ls -lh release/
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${VERSION}"
+          fi
+          DMG="release/PasteShelf-v${VERSION}-macOS-Universal.dmg"
+          NOTES=$(cat <<'EOF'
+## 拾贴 (PasteShelf) macOS 极简剪贴板
+
+- **双架构通用**：支持 macOS 13.0+（Apple Silicon M1/M2/M3/M4 & Intel Mac 通用）
+- **核心功能**：`⌘⇧V` 底部横排瞬开、单击/回车/`⌘1~9` 直接粘贴到光标、空格大图/全文预览、`📌 已钉` 常用分组、纯本地隐私过滤（自动忽略密码管理器及 API Key）
+
+### 安装与首次打开说明
+1. 下载下方 `.dmg` 文件并打开，将 **拾贴.app** 拖入 **Applications（应用程序）** 文件夹。
+2. 因免费开源版暂未购买 Apple 付费公证，首次打开若提示「无法验证开发者 / 已损坏」，打开「终端」执行一行命令后重新打开即可：
+   ```bash
+   xattr -cr /Applications/拾贴.app
+   ```
+3. 在「系统设置 → 隐私与安全性 → 辅助功能」勾选 **拾贴**，即可开启单击直接粘贴到光标。
+EOF
+)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" --clobber
+          else
+            gh release create "$TAG" "$DMG" \
+              --title "拾贴 ${TAG} (macOS Universal)" \
+              --notes "$NOTES"
+          fi
