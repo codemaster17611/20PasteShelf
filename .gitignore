@@ -1,0 +1,5 @@
+build/
+output/
+release/
+.DS_Store
+*.swp
